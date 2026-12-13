@@ -1,0 +1,59 @@
+name: night-build
+on: workflow_dispatch
+permissions:
+  contents: write
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: bdalrhmnsfwtmbrwkabrhymta-stack/rafeeq-altalibv-app
+          ref: night/batches-and-stall
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - run: rustup target add aarch64-linux-android x86_64-linux-android && cargo install cargo-ndk --version 4.1.2 --locked
+      - run: git clone --depth 1 https://github.com/motalim-ai/zajil-download-manager.git /tmp/zajil
+      - name: Rust targets for Zajil's pinned toolchain
+        run: cd /tmp/zajil && rustup target add aarch64-linux-android x86_64-linux-android
+      - name: Build the engine for arm64-v8a and x86_64
+        run: |
+          set -euo pipefail
+          cd /tmp/zajil
+          cargo ndk -t arm64-v8a -t x86_64 --platform 26 --output-dir "$GITHUB_WORKSPACE/app/src/main/jniLibs" build --release -p zajil-android
+      - name: Generate the Kotlin bindings
+        run: |
+          set -euo pipefail
+          cd /tmp/zajil
+          cargo build -p zajil-android --features bindgen --bin uniffi-bindgen
+          cargo build -p zajil-android --lib
+          target/debug/uniffi-bindgen generate --library target/debug/libzajil_android.so --language kotlin --no-format --out-dir "$GITHUB_WORKSPACE/app/src/main/java"
+      - name: Unpack the signing key from the repository secret
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/signing"
+          printf '%s' "${{ secrets.SIGNING_BUNDLE }}" | base64 -d > /tmp/bundle.tgz
+          tar xzf /tmp/bundle.tgz -C "$GITHUB_WORKSPACE/signing"
+          SP=$(cat "$GITHUB_WORKSPACE/signing/storepass.txt")
+          echo "::add-mask::$SP"
+          echo "STORE_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=mutaalim" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PATH=./signing/mutaalim-release.jks" >> "$GITHUB_ENV"
+      - name: Pin a version code above the installed build
+        run: |
+          set -euo pipefail
+          sed -i 's/^    versionCode = .*/    versionCode = 220/' app/build.gradle.kts
+          sed -i 's/^    versionName = .*/    versionName = "2.2"/' app/build.gradle.kts
+          grep -nE 'versionCode|versionName' app/build.gradle.kts
+      - name: Build the signed release APK
+        run: gradle :app:assembleRelease -PwithX86_64 --no-daemon
+      - name: Upload the APK as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-night
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
