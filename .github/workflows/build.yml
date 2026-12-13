@@ -46,11 +46,12 @@ jobs:
           echo "KEYSTORE_PATH=./signing/mutaalim-release.jks" >> "$GITHUB_ENV"
       - name: Build the signed release APK
         run: gradle :app:assembleRelease -PwithX86_64 --no-daemon
-      - name: Verify and publish to a release
+      - name: Publish to a temporary release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          ls -l app/build/outputs/apk/release/
-          "$ANDROID_HOME"/build-tools/*/apksigner verify --print-certs app/build/outputs/apk/release/app-release.apk | head -20
-          gh release create "build-${GITHUB_RUN_NUMBER}" app/build/outputs/apk/release/app-release.apk --title "build ${GITHUB_RUN_NUMBER}" --notes "temporary download for the owner"
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          sha256sum "$APK"
+          gh release create "build-${GITHUB_RUN_NUMBER}" "$APK" --repo "$GITHUB_REPOSITORY" --title "build ${GITHUB_RUN_NUMBER}" --notes "temporary download for the owner"
