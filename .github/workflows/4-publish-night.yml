@@ -1,0 +1,27 @@
+name: publish-night
+on: workflow_dispatch
+permissions:
+  contents: write
+  actions: read
+jobs:
+  p:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: app-release-night
+          run-id: 49169276837
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Inspect the downloaded APK
+        run: |
+          set -euo pipefail
+          ls -l dist
+          sha256sum dist/* || true
+      - name: Publish a short-lived release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=$(ls dist/*.apk | head -1)
+          gh release create "night-2.2" "$APK" --repo "$GITHUB_REPOSITORY" --title "Mutaallim 2.2 - batches and download fixes" --notes "Temporary download for the owner. Removed once he confirms he has the file."
