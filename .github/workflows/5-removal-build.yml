@@ -1,0 +1,103 @@
+name: removal-build
+
+# نسخة release موقّعة بمفتاح متعلم من فرع إزالة الرسالة.
+# نفس سر التوقيع SIGNING_BUNDLE اللي بنى 2.2، ومن غير أي خطوة زاجِل:
+# الكود اللي بيتبني هنا مفيهوش محرك التحميل أصلاً.
+
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout the app repository at the removal branch
+        uses: actions/checkout@v4
+        with:
+          repository: bdalrhmnsfwtmbrwkabrhymta-stack/rafeeq-altalibv-app
+          ref: chore/remove-risala-downloader
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Unpack the signing key from the repository secret
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/signing"
+          printf '%s' "${{ secrets.SIGNING_BUNDLE }}" | base64 -d > /tmp/bundle.tgz
+          tar xzf /tmp/bundle.tgz -C "$GITHUB_WORKSPACE/signing"
+          SP=$(cat "$GITHUB_WORKSPACE/signing/storepass.txt")
+          echo "::add-mask::$SP"
+          echo "STORE_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=mutaalim" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PATH=./signing/mutaalim-release.jks" >> "$GITHUB_ENV"
+          ls -l "$GITHUB_WORKSPACE/signing"
+
+      - name: Pin a version code above the installed build
+        run: |
+          set -euo pipefail
+          sed -i 's/^    versionCode = .*/    versionCode = 221/' app/build.gradle.kts
+          sed -i 's/^    versionName = .*/    versionName = "2.3"/' app/build.gradle.kts
+          grep -nE 'versionCode|versionName' app/build.gradle.kts
+
+      - name: Build the signed release APK
+        run: |
+          set +e
+          gradle :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-release.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "## Release build errors"
+              echo '```'
+              grep -E "^e: |error:|What went wrong|Execution failed|> Task .*FAILED|Caused by:|R8|Missing class" /tmp/gradle-release.log | head -80 || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
+
+      - name: Verify signature, package and size
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" | head -6 | tee /tmp/certs.txt
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package|native-code|sdkVersion|targetSdkVersion"
+          sha256sum "$APK" | tee /tmp/sha.txt
+          {
+            echo "## Signed release build"
+            echo '```'
+            cat /tmp/certs.txt
+            cat /tmp/sha.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qi "CN=Mutaallim" /tmp/certs.txt; then
+            echo "SIGNER: mutaalim"
+          else
+            echo "::error::The APK is not signed with the Mutaallim key"
+            exit 1
+          fi
+
+      - name: Publish the temporary download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          cp "$APK" mutaalim-2.3-release.apk
+          gh release create "removal-2.3" "mutaalim-2.3-release.apk" \
+            --title "Mutaallim 2.3 - بلا رسالة" \
+            --notes "Temporary download for the owner. Removed once he confirms he has the file." \
+            --target "$GITHUB_SHA"
