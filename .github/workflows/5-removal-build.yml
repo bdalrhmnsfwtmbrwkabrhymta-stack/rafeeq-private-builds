@@ -94,6 +94,13 @@ jobs:
             exit 1
           fi
 
+      - name: Keep the APK on the run
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutaalim-2.3-release
+          path: app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+
       - name: Publish the temporary download
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,7 +108,10 @@ jobs:
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release.apk
           cp "$APK" mutaalim-2.3-release.apk
+          # --repo is required: actions/checkout pulled the app repository, so gh
+          # would otherwise guess that remote and try to publish there.
           gh release create "removal-2.3" "mutaalim-2.3-release.apk" \
+            --repo "$GITHUB_REPOSITORY" \
             --title "Mutaallim 2.3 - بلا رسالة" \
             --notes "Temporary download for the owner. Removed once he confirms he has the file." \
             --target "$GITHUB_SHA"
