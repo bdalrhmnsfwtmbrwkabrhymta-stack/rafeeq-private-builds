@@ -59,9 +59,13 @@ jobs:
           status=${PIPESTATUS[0]}
           if [ "$status" -ne 0 ]; then
             {
-              echo "## Release build errors"
+              echo "## Release build errors (matched patterns)"
               echo '```'
-              grep -E "^e: |error:|What went wrong|Execution failed|> Task .*FAILED|Caused by:|R8|Missing class" /tmp/gradle-release.log | head -80 || true
+              grep -E "^e: |error:|What went wrong|Execution failed|> Task .*FAILED|Caused by:|R8|Missing class|OutOfMemory|Killed" /tmp/gradle-release.log | head -80 || true
+              echo '```'
+              echo "## Last 80 log lines, always"
+              echo '```'
+              tail -80 /tmp/gradle-release.log || true
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit "$status"
