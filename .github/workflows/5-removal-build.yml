@@ -4,7 +4,12 @@ name: removal-build
 # نفس سر التوقيع SIGNING_BUNDLE اللي بنى 2.2، ومن غير أي خطوة زاجِل:
 # الكود اللي بيتبني هنا مفيهوش محرك التحميل أصلاً.
 
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  # مؤقت: أي دفعة على main هنا بتشغّل البناء الموقّع، عشان مايحتاجش
+  # الضغط على Run workflow من الويب.
+  push:
+    branches: [main]
 
 permissions:
   contents: write
