@@ -53,7 +53,7 @@ jobs:
       - name: Pin a version code above the installed build
         run: |
           set -euo pipefail
-          sed -i 's/^    versionCode = .*/    versionCode = 221/' app/build.gradle.kts
+          sed -i 's/^    versionCode = .*/    versionCode = 1200/' app/build.gradle.kts
           sed -i 's/^    versionName = .*/    versionName = "2.3"/' app/build.gradle.kts
           grep -nE 'versionCode|versionName' app/build.gradle.kts
 
@@ -115,8 +115,8 @@ jobs:
           cp "$APK" mutaalim-2.3-release.apk
           # --repo is required: actions/checkout pulled the app repository, so gh
           # would otherwise guess that remote and try to publish there.
-          gh release create "removal-2.3" "mutaalim-2.3-release.apk" \
+          gh release create "removal-2.3b" "mutaalim-2.3-release.apk" \
             --repo "$GITHUB_REPOSITORY" \
-            --title "Mutaallim 2.3 - بلا رسالة" \
+            --title "Mutaallim 2.3b (versionCode 1200) - بلا رسالة" \
             --notes "Temporary download for the owner. Removed once he confirms he has the file." \
             --target "$GITHUB_SHA"
