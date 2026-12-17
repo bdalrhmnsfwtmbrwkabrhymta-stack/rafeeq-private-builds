@@ -72,6 +72,28 @@ jobs:
             exit "$status"
           fi
 
+      - name: Align, then sign with v1, v2 and v3, then verify all three
+        run: |
+          set -euo pipefail
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          APK=app/build/outputs/apk/release/app-release.apk
+          printf '%s' "$STORE_PASSWORD" > /tmp/kspass.txt
+          printf '%s' "$KEY_PASSWORD" > /tmp/keypass.txt
+          "$BT/zipalign" -p -f 4 "$APK" /tmp/aligned.apk
+          "$BT/apksigner" sign \
+            --ks "$GITHUB_WORKSPACE/signing/mutaalim-release.jks" \
+            --ks-key-alias "$KEY_ALIAS" \
+            --ks-pass file:/tmp/kspass.txt \
+            --key-pass file:/tmp/keypass.txt \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out /tmp/signed.apk /tmp/aligned.apk
+          "$BT/apksigner" verify --verbose --print-certs /tmp/signed.apk | tee /tmp/verify.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/verify.txt
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/verify.txt
+          cp /tmp/signed.apk "$APK"
+          sha256sum "$APK"
+
       - name: Verify signature, package and size
         run: |
           set -euo pipefail
