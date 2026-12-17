@@ -1,0 +1,109 @@
+name: removal-build-nominify
+
+# نفس بناء 2.3 بالظبط، لكن من غير R8 خالص: تصغير الكود وحذف الموارد مقفولين.
+# الغرض الوحيد: لو النسخة المصغّرة اترفضت على الجهاز، ده يفضل R8 عن أي حاجة تانية.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  b:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout the app repository at the removal branch
+        uses: actions/checkout@v4
+        with:
+          repository: bdalrhmnsfwtmbrwkabrhymta-stack/rafeeq-altalibv-app
+          ref: chore/remove-risala-downloader
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle 9.3.1
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "9.3.1"
+
+      - name: Unpack the signing key from the repository secret
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/signing"
+          printf '%s' "${{ secrets.SIGNING_BUNDLE }}" | base64 -d > /tmp/bundle.tgz
+          tar xzf /tmp/bundle.tgz -C "$GITHUB_WORKSPACE/signing"
+          SP=$(cat "$GITHUB_WORKSPACE/signing/storepass.txt")
+          echo "::add-mask::$SP"
+          echo "STORE_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_PASSWORD=$SP" >> "$GITHUB_ENV"
+          echo "KEY_ALIAS=mutaalim" >> "$GITHUB_ENV"
+          echo "KEYSTORE_PATH=./signing/mutaalim-release.jks" >> "$GITHUB_ENV"
+
+      - name: Pin version code and switch R8 off
+        run: |
+          set -euo pipefail
+          sed -i 's/^    versionCode = .*/    versionCode = 1201/' app/build.gradle.kts
+          sed -i 's/^    versionName = .*/    versionName = "2.3"/' app/build.gradle.kts
+          sed -i 's/isMinifyEnabled = true/isMinifyEnabled = false/' app/build.gradle.kts
+          sed -i 's/isShrinkResources = true/isShrinkResources = false/' app/build.gradle.kts
+          grep -nE 'versionCode|versionName|isMinifyEnabled|isShrinkResources' app/build.gradle.kts
+
+      - name: Build the signed release APK without shrinking
+        run: |
+          set +e
+          gradle :app:assembleRelease --stacktrace --no-daemon 2>&1 | tee /tmp/gradle-nominify.log
+          status=${PIPESTATUS[0]}
+          if [ "$status" -ne 0 ]; then
+            {
+              echo "## Build errors"
+              echo '```'
+              grep -E "^e: |error:|What went wrong|Execution failed|> Task .*FAILED" /tmp/gradle-nominify.log | head -60 || true
+              echo '```'
+              echo "## Last 60 log lines"
+              echo '```'
+              tail -60 /tmp/gradle-nominify.log || true
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit "$status"
+          fi
+
+      - name: Verify signature, package and size
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          ls -l "$APK"
+          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          "$BT/apksigner" verify --print-certs "$APK" | head -6 | tee /tmp/certs.txt
+          "$BT/aapt2" dump badging "$APK" | grep -E "^package|native-code"
+          sha256sum "$APK" | tee /tmp/sha.txt
+          {
+            echo "## Signed release build without R8"
+            echo '```'
+            cat /tmp/certs.txt
+            cat /tmp/sha.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if grep -qi "CN=Mutaallim" /tmp/certs.txt; then
+            echo "SIGNER: mutaalim"
+          else
+            echo "::error::The APK is not signed with the Mutaallim key"
+            exit 1
+          fi
+
+      - name: Publish the temporary download
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          APK=app/build/outputs/apk/release/app-release.apk
+          cp "$APK" mutaalim-2.3-nominify.apk
+          gh release create "removal-2.3c" "mutaalim-2.3-nominify.apk" \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Mutaallim 2.3 no-R8 (versionCode 1201)" \
+            --notes "Temporary download for the owner. Same tree as 2.3, signed the same way, built without R8. Removed once he confirms." \
+            --target "$GITHUB_SHA"
