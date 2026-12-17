@@ -44,6 +44,21 @@ jobs:
           echo "KEY_ALIAS=mutaalim" >> "$GITHUB_ENV"
           echo "KEYSTORE_PATH=./signing/mutaalim-release.jks" >> "$GITHUB_ENV"
 
+      - name: Make AGP sign with v1, v2 and v3
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          p = "app/build.gradle.kts"
+          s = open(p, encoding="utf-8").read()
+          anchor = 'keyPassword = System.getenv("KEY_PASSWORD")'
+          assert anchor in s, "release signing config anchor not found"
+          add = anchor + '\n      enableV1Signing = true\n      enableV2Signing = true\n      enableV3Signing = true'
+          s = s.replace(anchor, add, 1)
+          open(p, "w", encoding="utf-8").write(s)
+          print("signing config patched")
+          PY
+          sed -n '/create("release")/,/^    }/p' app/build.gradle.kts
+
       - name: Pin version code and switch R8 off
         run: |
           set -euo pipefail
@@ -72,54 +87,23 @@ jobs:
             exit "$status"
           fi
 
-      - name: Re-sign with v1, v2 and v3 and prove all three
-        run: |
-          set -uo pipefail
-          BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          APK=app/build/outputs/apk/release/app-release.apk
-          : > /tmp/resign.txt
-          echo "apksigner: $("$BT/apksigner" version)" >> /tmp/resign.txt
-          "$BT/apksigner" sign \
-            --ks "$GITHUB_WORKSPACE/signing/mutaalim-release.jks" \
-            --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass env:STORE_PASSWORD \
-            --key-pass env:KEY_PASSWORD \
-            --min-sdk-version 21 \
-            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out /tmp/signed.apk "$APK" >> /tmp/resign.txt 2>&1
-          SIGN_STATUS=$?
-          "$BT/apksigner" verify --verbose --print-certs /tmp/signed.apk >> /tmp/resign.txt 2>&1
-          VERIFY_STATUS=$?
-          {
-            echo "## Re-sign step"
-            echo "sign exit: $SIGN_STATUS | verify exit: $VERIFY_STATUS"
-            echo '```'
-            cat /tmp/resign.txt || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
-          if [ "$SIGN_STATUS" -ne 0 ] || [ "$VERIFY_STATUS" -ne 0 ]; then
-            echo "::error::apksigner failed, see the summary"
-            exit 1
-          fi
-          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/resign.txt || { echo "::error::v1 signature missing"; exit 1; }
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/resign.txt || { echo "::error::v2 signature missing"; exit 1; }
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/resign.txt || { echo "::error::v3 signature missing"; exit 1; }
-          cp /tmp/signed.apk "$APK"
-          echo "re-signed with v1, v2 and v3"
-
       - name: Verify signature, package and size
         run: |
           set -euo pipefail
           APK=app/build/outputs/apk/release/app-release.apk
           ls -l "$APK"
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
-          "$BT/apksigner" verify --print-certs "$APK" | head -6 | tee /tmp/certs.txt
+          "$BT/apksigner" verify --verbose --print-certs "$APK" | tee /tmp/verify.txt | head -20
+          cp /tmp/verify.txt /tmp/certs.txt
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/verify.txt || { echo "::error::v1 signature missing"; exit 1; }
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt || { echo "::error::v2 signature missing"; exit 1; }
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/verify.txt || { echo "::error::v3 signature missing"; exit 1; }
           "$BT/aapt2" dump badging "$APK" | grep -E "^package|native-code"
           sha256sum "$APK" | tee /tmp/sha.txt
           {
             echo "## Signed release build without R8"
             echo '```'
-            cat /tmp/certs.txt
+            cat /tmp/verify.txt || true
             cat /tmp/sha.txt
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
