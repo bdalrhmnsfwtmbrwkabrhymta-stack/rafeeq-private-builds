@@ -78,11 +78,13 @@ jobs:
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           APK=app/build/outputs/apk/release/app-release.apk
           : > /tmp/resign.txt
+          echo "apksigner: $("$BT/apksigner" version)" >> /tmp/resign.txt
           "$BT/apksigner" sign \
             --ks "$GITHUB_WORKSPACE/signing/mutaalim-release.jks" \
             --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:STORE_PASSWORD \
             --key-pass env:KEY_PASSWORD \
+            --min-sdk-version 21 \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
             --out /tmp/signed.apk "$APK" >> /tmp/resign.txt 2>&1
           SIGN_STATUS=$?
