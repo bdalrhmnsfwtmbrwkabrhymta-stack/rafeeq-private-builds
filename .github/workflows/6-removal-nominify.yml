@@ -72,27 +72,38 @@ jobs:
             exit "$status"
           fi
 
-      - name: Align, then sign with v1, v2 and v3, then verify all three
+      - name: Re-sign with v1, v2 and v3 and prove all three
         run: |
-          set -euo pipefail
+          set -uo pipefail
           BT="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
           APK=app/build/outputs/apk/release/app-release.apk
-          printf '%s' "$STORE_PASSWORD" > /tmp/kspass.txt
-          printf '%s' "$KEY_PASSWORD" > /tmp/keypass.txt
-          "$BT/zipalign" -p -f 4 "$APK" /tmp/aligned.apk
+          : > /tmp/resign.txt
           "$BT/apksigner" sign \
             --ks "$GITHUB_WORKSPACE/signing/mutaalim-release.jks" \
             --ks-key-alias "$KEY_ALIAS" \
-            --ks-pass file:/tmp/kspass.txt \
-            --key-pass file:/tmp/keypass.txt \
+            --ks-pass env:STORE_PASSWORD \
+            --key-pass env:KEY_PASSWORD \
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
-            --out /tmp/signed.apk /tmp/aligned.apk
-          "$BT/apksigner" verify --verbose --print-certs /tmp/signed.apk | tee /tmp/verify.txt
-          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/verify.txt
-          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/verify.txt
-          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/verify.txt
+            --out /tmp/signed.apk "$APK" >> /tmp/resign.txt 2>&1
+          SIGN_STATUS=$?
+          "$BT/apksigner" verify --verbose --print-certs /tmp/signed.apk >> /tmp/resign.txt 2>&1
+          VERIFY_STATUS=$?
+          {
+            echo "## Re-sign step"
+            echo "sign exit: $SIGN_STATUS | verify exit: $VERIFY_STATUS"
+            echo '```'
+            cat /tmp/resign.txt || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$SIGN_STATUS" -ne 0 ] || [ "$VERIFY_STATUS" -ne 0 ]; then
+            echo "::error::apksigner failed, see the summary"
+            exit 1
+          fi
+          grep -q "Verified using v1 scheme (JAR signing): true" /tmp/resign.txt || { echo "::error::v1 signature missing"; exit 1; }
+          grep -q "Verified using v2 scheme (APK Signature Scheme v2): true" /tmp/resign.txt || { echo "::error::v2 signature missing"; exit 1; }
+          grep -q "Verified using v3 scheme (APK Signature Scheme v3): true" /tmp/resign.txt || { echo "::error::v3 signature missing"; exit 1; }
           cp /tmp/signed.apk "$APK"
-          sha256sum "$APK"
+          echo "re-signed with v1, v2 and v3"
 
       - name: Verify signature, package and size
         run: |
